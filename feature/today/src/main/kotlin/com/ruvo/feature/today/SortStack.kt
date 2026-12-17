@@ -11,12 +11,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,23 +42,22 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ruvo.data.ActivityItem
 import com.ruvo.data.RuvoGraph
+import com.ruvo.design.AccentButton
 import com.ruvo.design.Chip
-import com.ruvo.design.Eyebrow
 import com.ruvo.design.GhostButton
 import com.ruvo.design.Haptics
-import com.ruvo.design.IconCircle
 import com.ruvo.design.Motion
 import com.ruvo.design.PrimaryButton
 import com.ruvo.design.Radius
 import com.ruvo.design.Ruvo
 import com.ruvo.design.RuvoIcons
+import com.ruvo.design.RuvoSheet
 import com.ruvo.design.Space
 import com.ruvo.design.bucketName
 import com.ruvo.engine.Bucket
 import com.ruvo.engine.Direction
 import com.ruvo.engine.IndianFormat
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 private enum class Fling { CONFIRM, IGNORE, SHARE }
 
@@ -87,54 +85,60 @@ fun SortStackScreen(onClose: () -> Unit, onShare: (String) -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(c.canvas).statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(Space.gutter), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Eyebrow("Weekly sort")
-                Text(if (stack.isEmpty()) "All sorted" else "${stack.size} to go", style = Ruvo.type.headline, color = c.ink)
-            }
-            IconCircle(RuvoIcons.Close, "Close the sort", onClose)
-        }
+    // A sheet, like Quick add: the stack of cards, then the three buttons, then a reminder that dragging works too.
+    RuvoSheet("Which bucket?", onClose, eyebrow = "Weekly sort", scrollable = false) {
         if (stack.isEmpty()) {
-            Column(Modifier.fillMaxSize().padding(Space.gutter), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Your week is sorted.", style = Ruvo.type.display, color = c.ink, textAlign = TextAlign.Center)
+            Column(
+                Modifier.fillMaxWidth().height(CARD_HEIGHT).clip(RoundedCornerShape(Radius.card + 4.dp)).background(c.raised)
+                    .border(1.dp, c.hairline, RoundedCornerShape(Radius.card + 4.dp)).padding(Space.xl),
+                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.size(64.dp).clip(CircleShape).background(c.brand.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.Icon(RuvoIcons.Check, null, Modifier.size(30.dp), tint = c.brandInk)
+                }
                 Spacer(Modifier.height(Space.sm))
+                Text("All sorted", style = Ruvo.type.headline, color = c.ink)
+                Spacer(Modifier.height(Space.xs))
                 val r = state.runway
                 Text(
-                    if (sorted > 0) "You went through $sorted ${if (sorted == 1) "payment" else "payments"}. ${runwaySubline(r)}." else runwaySubline(r),
+                    if (sorted > 0) "You went through $sorted ${if (sorted == 1) "payment" else "payments"}. ${runwaySubline(r)}." else "Your week is sorted. ${runwaySubline(r)}.",
                     style = Ruvo.type.body, color = c.inkSoft, textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(Space.xl))
-                PrimaryButton("Back to Home", onClose)
             }
-            return@Column
+            Spacer(Modifier.height(Space.md))
+            PrimaryButton("Back to Home", onClose, Modifier.fillMaxWidth())
+            return@RuvoSheet
         }
-        Text(
-            "Right to confirm · left to ignore · up if it was shared",
-            Modifier.fillMaxWidth().padding(horizontal = Space.gutter), style = Ruvo.type.caption, color = c.inkFaint, textAlign = TextAlign.Center,
-        )
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(Space.gutter), contentAlignment = Alignment.Center) {
+        Text("Right to confirm · left to ignore · up if it was shared", style = Ruvo.type.caption, color = c.inkSoft)
+        Spacer(Modifier.height(Space.sm))
+        BoxWithConstraints(Modifier.fillMaxWidth().height(CARD_HEIGHT + 16.dp), contentAlignment = Alignment.TopCenter) {
             val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
-            stack.take(3).reversed().forEachIndexed { i, item ->
-                val depth = stack.take(3).size - 1 - i
+            stack.take(2).reversed().forEachIndexed { i, item ->
+                val depth = stack.take(2).size - 1 - i
                 key(item.txn.id) {
-                    SwipeCard(item, depth, widthPx, state.today, onFling = { act(item, it) }) { b -> com.ruvo.data.RuvoGraph.appScope.launch { repo.setBucket(item.txn.id, b) } }
+                    SwipeCard(item, depth, stack.size, widthPx, state.today, onFling = { act(item, it) }) { b -> com.ruvo.data.RuvoGraph.appScope.launch { repo.setBucket(item.txn.id, b) } }
                 }
             }
         }
+        Spacer(Modifier.height(Space.sm))
         val top = stack.first()
-        Row(Modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.md), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
             GhostButton("Ignore", { act(top, Fling.IGNORE) }, Modifier.weight(1f))
-            GhostButton("Shared", { act(top, Fling.SHARE) }, Modifier.weight(1f), icon = RuvoIcons.Split)
+            AccentButton("Shared", { act(top, Fling.SHARE) }, Modifier.weight(1f), accent = c.surface)
             PrimaryButton("Confirm", { act(top, Fling.CONFIRM) }, Modifier.weight(1f))
         }
+        Spacer(Modifier.height(Space.sm))
+        Text("Drag the card, or use the buttons", Modifier.fillMaxWidth(), style = Ruvo.type.caption, color = c.inkSoft, textAlign = TextAlign.Center)
     }
 }
+
+private val CARD_HEIGHT = 330.dp
 
 @Composable
 private fun SwipeCard(
     item: ActivityItem,
     depth: Int,
+    left: Int,
     widthPx: Float,
     today: java.time.LocalDate,
     onFling: (Fling) -> Unit,
@@ -184,16 +188,16 @@ private fun SwipeCard(
     } else Modifier
 
     Column(
-        Modifier.fillMaxWidth()
+        Modifier.fillMaxWidth().height(CARD_HEIGHT)
             .graphicsLayer {
                 translationX = drag.x
-                translationY = drag.y + depth * 18.dp.toPx()
+                translationY = drag.y + depth * 14.dp.toPx()
                 rotationZ = (drag.x / widthPx) * 12f
                 val s = 1f - depth * 0.05f
                 scaleX = s; scaleY = s
-                alpha = if (depth > 1) 0.6f else 1f
             }
             .then(gestures)
+            // Solid, so the card underneath never shows through.
             .clip(shape).background(c.raised).border(1.dp, c.hairline, shape)
             .semantics {
                 contentDescription = "${t.merchant}, ${IndianFormat.spoken(t.amount)}, ${IndianFormat.relativeDay(t.date, today)}"
@@ -203,41 +207,38 @@ private fun SwipeCard(
                     CustomAccessibilityAction("Mark shared") { onFling(Fling.SHARE); true },
                 )
             }
-            .padding(Space.xl),
+            .padding(Space.lg),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Eyebrow(if (credit) "Money in" else "Payment", Modifier.weight(1f))
-            if (hint != null) {
-                Text(
-                    hint,
-                    Modifier.clip(RoundedCornerShape(Radius.chip)).background(
-                        when (hint) { "Confirm" -> c.brand; "Ignore" -> c.inkFaint; else -> c.fixedDeep },
-                    ).padding(horizontal = Space.sm, vertical = 4.dp),
-                    style = Ruvo.type.label, color = c.onBrand,
-                )
-            }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // The pill says what this is and how many are left; while dragging it shows what letting go will do.
+            Text(
+                hint ?: "${if (credit) "Money in" else "Payment"} · $left to sort",
+                Modifier.clip(RoundedCornerShape(Radius.chip)).background(
+                    when (hint) { "Confirm" -> c.brand; "Ignore" -> c.inkFaint; "Shared" -> c.fixedDeep; else -> c.ink.copy(alpha = 0.07f) },
+                ).padding(horizontal = Space.sm, vertical = 6.dp),
+                style = Ruvo.type.label, color = if (hint != null) c.onBrand else c.ink,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(IndianFormat.relativeDay(t.date, today), style = Ruvo.type.caption, color = c.inkSoft)
         }
-        Spacer(Modifier.height(Space.lg))
+        Spacer(Modifier.weight(1f))
         com.ruvo.design.MerchantLogo(t.merchant, t.category, size = 52.dp)
         Spacer(Modifier.height(Space.sm))
-        Text((if (credit) "+" else "") + IndianFormat.rupees(t.amount), style = Ruvo.type.display, color = if (credit) c.brandInk else c.ink)
-        Text(t.merchant, style = Ruvo.type.headline, color = c.ink)
-        Text("${IndianFormat.relativeDay(t.date, today)} · ${t.category}", style = Ruvo.type.body, color = c.inkSoft)
-        Spacer(Modifier.height(Space.xl))
+        Text(t.merchant, style = Ruvo.type.headline, color = c.ink, textAlign = TextAlign.Center)
+        Text((if (credit) "+" else "−") + IndianFormat.rupees(t.amount), style = Ruvo.type.display, color = if (credit) c.brandInk else c.ink)
+        Text(if (credit) t.category else "${t.category} · ${bucketName(t.bucket)}", style = Ruvo.type.caption, color = c.inkSoft)
         if (!credit) {
-            Eyebrow("Which bucket?")
-            Spacer(Modifier.height(Space.xs))
+            Spacer(Modifier.height(Space.sm))
+            // A payment is planned (Fixed) or everyday (Fuel); tap to re-file it. Goals fill by pouring, not by paying.
             Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                // A payment is planned (Fixed) or everyday (Fuel); money for goals moves by pouring, not by paying.
                 listOf(Bucket.FIXED, Bucket.FUEL).forEach { b -> Chip(bucketName(b), t.bucket == b, { onBucket(b) }, accent = c.bucket(b)) }
             }
         }
-        Spacer(Modifier.height(Space.sm))
-        Box(Modifier.fillMaxWidth()) {
-            Text(
-                if (abs(drag.x) + abs(drag.y) < 4f) "Drag the card, or use the buttons below" else " ",
-                style = Ruvo.type.caption, color = c.inkFaint,
-            )
-        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            when (item.source) { com.ruvo.data.db.Source.DEMO -> "Sample"; com.ruvo.data.db.Source.SMS -> "From your bank SMS"; else -> "Added by you" },
+            style = Ruvo.type.caption, color = c.inkFaint,
+        )
     }
 }

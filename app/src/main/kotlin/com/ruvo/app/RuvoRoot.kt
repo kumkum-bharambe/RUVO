@@ -322,13 +322,8 @@ private fun MainShell(state: AppState, request: LaunchRequest?, consumed: () -> 
             PetBubble(last, onClick = { bubble = null; overlay = Overlay.Chat() })
         }
 
-        AnimatedVisibility(
-            overlay == Overlay.Sort,
-            enter = slideInVertically(Motion.gentle()) { it } + fadeIn(),
-            exit = slideOutVertically(Motion.soft()) { it } + fadeOut(),
-        ) {
-            SortStackScreen(onClose = { overlay = Overlay.None }, onShare = { id -> overlay = Overlay.Txn(id, split = true) })
-        }
+        // A bottom sheet, which slides itself in and out.
+        if (overlay == Overlay.Sort) SortStackScreen(onClose = { overlay = Overlay.None }, onShare = { id -> overlay = Overlay.Txn(id, split = true) })
 
         val book = overlay as? Overlay.Book
         AnimatedVisibility(
