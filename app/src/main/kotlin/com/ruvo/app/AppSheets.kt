@@ -105,16 +105,12 @@ fun QuickAddSheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
     // Say it: what was heard, read into the form. Nothing is saved until Confirm or Save.
     var heard by remember { mutableStateOf<SpokenEntry?>(null) }
-    var heardTyped by remember { mutableStateOf(false) }
-    var hindi by remember { mutableStateOf(state.settings.voiceLanguage == "hi-IN") }
-    var typing by remember { mutableStateOf(false) }
-    var typed by remember { mutableStateOf("") }
     var voiceRun by remember { mutableStateOf(0) }
     var splitStart by remember { mutableStateOf<List<Pair<String, Long>>>(emptyList()) }
     val canListen = remember { SpeechRecognizer.isRecognitionAvailable(context) }
 
-    fun fill(e: SpokenEntry, fromTyping: Boolean) {
-        heard = e; heardTyped = fromTyping
+    fun fill(e: SpokenEntry) {
+        heard = e
         e.amount?.let { amount = SpokenEntryParser.rupeesText(it) }
         e.incoming?.let { moneyIn = it }
         what = e.what
@@ -136,24 +132,33 @@ fun QuickAddSheet(onDismiss: () -> Unit) {
         val guesses = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS).orEmpty().filter { it.isNotBlank() }
         if (guesses.isNotEmpty()) {
             val read = guesses.map { SpokenEntryParser.parse(it, categories) }
-            fill(read.firstOrNull { it.amount != null } ?: read.first(), fromTyping = false)
+            fill(read.firstOrNull { it.amount != null } ?: read.first())
         }
     }
+    var voiceTrouble by remember { mutableStateOf(false) }
+    /**
+     * Listens for English and Hindi at once, so nobody has to pick a language first. Indian English is the main
+     * language and Hindi is added alongside it; on Android 14 and later the phone also detects and switches between
+     * the two as you speak. Whatever comes back (English, Hindi, Hinglish, or English words in Devanagari) is read
+     * by the same parser.
+     */
     fun startListening() {
-        if (!canListen) { typing = true; return }
+        val both = arrayListOf("en-IN", "hi-IN")
         runCatching {
             listen.launch(
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (hindi) "hi-IN" else "en-IN")
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                    .putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("hi-IN"))
+                    .putExtra("android.speech.extra.ENABLE_LANGUAGE_DETECTION", true)
+                    .putStringArrayListExtra("android.speech.extra.LANGUAGE_DETECTION_ALLOWED_LANGUAGES", both)
+                    .putExtra("android.speech.extra.ENABLE_LANGUAGE_SWITCH", "balanced")
+                    .putStringArrayListExtra("android.speech.extra.LANGUAGE_SWITCH_ALLOWED_LANGUAGES", both)
                     .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                    .putExtra(RecognizerIntent.EXTRA_PROMPT, if (hindi) "बोलिए, जैसे “चाय पर 50 रुपये”" else "Say it, like “Spent 250 on lunch”"),
+                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "Say it in English or Hindi"),
             )
-        }.onFailure { typing = true }
-    }
-    fun listenIn(h: Boolean) {
-        hindi = h
-        RuvoGraph.appScope.launch { RuvoGraph.repository.setVoiceLanguage(if (h) "hi-IN" else "en-IN") }
+            voiceTrouble = false
+        }.onFailure { voiceTrouble = true }
     }
 
     fun save(category: String) {
@@ -202,9 +207,10 @@ fun QuickAddSheet(onDismiss: () -> Unit) {
 
     RuvoSheet(if (moneyIn) "Money in" else "Add a spend", onDismiss, eyebrow = "Quick add") {
         // Say it: one tap, speak in English, Hindi or both mixed. The phone's voice typing turns it into words.
-        Row(
+        // With no voice typing on the phone there is nothing to tap, so the card is left out and the form works as before.
+        if (canListen) Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.glass).border(1.dp, c.hairline, RoundedCornerShape(24.dp))
-                .clickable(role = Role.Button, onClickLabel = if (canListen) "Speak a spend" else "Type a spend") { startListening() }
+                .clickable(role = Role.Button, onClickLabel = "Speak a spend") { startListening() }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -213,31 +219,20 @@ fun QuickAddSheet(onDismiss: () -> Unit) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(if (canListen) "Say it" else "Type it the way you'd say it", style = Ruvo.type.bodyStrong, color = c.ink)
-                Text(
-                    if (hindi) "“चाय पर 50 रुपये” · “मम्मी ने 2000 भेजे”" else "“Spent 250 on lunch” · “Mom sent 2000”",
-                    style = Ruvo.type.caption, color = c.inkSoft,
-                )
+                Text("Say it in English or Hindi", style = Ruvo.type.bodyStrong, color = c.ink)
+                Text("“Spent 250 on lunch” · “मम्मी ने 2000 भेजे”", style = Ruvo.type.caption, color = c.inkSoft)
             }
         }
-        Spacer(Modifier.height(Space.xs))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-            // Which language it listens in. Hinglish works in both.
-            Chip("English", !hindi, { listenIn(false) })
-            Chip("हिन्दी", hindi, { listenIn(true) })
-            Spacer(Modifier.weight(1f))
-            Chip(if (typing) "Close" else "Type it", typing, { typing = !typing })
-        }
-        if (typing) {
-            Spacer(Modifier.height(Space.xs))
-            RuvoField(typed, { typed = it }, if (hindi) "लिखिए, जैसे “चाय 50”" else "Type it, like “chai 50”")
-            Spacer(Modifier.height(Space.xs))
-            GhostButton("Fill it in", { if (typed.isNotBlank()) { fill(SpokenEntryParser.parse(typed, categories), fromTyping = true); typing = false } }, Modifier.fillMaxWidth())
+        if (voiceTrouble) {
+            Text(
+                "Voice typing didn't open on this phone. Fill in the form below instead.",
+                Modifier.padding(top = Space.xs).semantics { liveRegion = LiveRegionMode.Polite }, style = Ruvo.type.caption, color = c.warning,
+            )
         }
         heard?.let { e ->
             Spacer(Modifier.height(Space.sm))
             RuvoCard(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
-                Eyebrow(if (heardTyped) "You typed" else "You said")
+                Eyebrow("You said")
                 Text("“${e.heard}”", style = Ruvo.type.body, color = c.inkSoft)
                 Spacer(Modifier.height(Space.xs))
                 if (e.amount == null) {
@@ -261,7 +256,7 @@ fun QuickAddSheet(onDismiss: () -> Unit) {
                     PrimaryButton(saveLabel.replaceFirst("Save", "Confirm"), { saveNow() }, Modifier.fillMaxWidth(), enabled = canSave)
                 }
                 Spacer(Modifier.height(Space.xs))
-                GhostButton(if (heardTyped || !canListen) "Type it again" else "Say it again", { if (heardTyped || !canListen) typing = true else startListening() }, Modifier.fillMaxWidth(), icon = if (heardTyped || !canListen) null else RuvoIcons.Mic)
+                GhostButton("Say it again", { startListening() }, Modifier.fillMaxWidth(), icon = RuvoIcons.Mic)
                 Spacer(Modifier.height(Space.xs))
                 Text("Everything is filled in below. Change anything before you save.", style = Ruvo.type.caption, color = c.inkFaint)
             }
@@ -481,7 +476,7 @@ fun SettingsSheet(state: AppState, onDismiss: () -> Unit, onPersonas: () -> Unit
             "How do I split a bill?" to "Tap + → type the amount → switch on Shared with friends → add each friend → pick a category → Save split. Their part shows in Money → Owed → Owed to you, and They paid settles it.",
             "A friend paid for me. How do I track it?" to "Money → Owed → You owe → A friend paid for me → who, how much, what for → Save. Ruvo keeps that money aside in Fixed until you tap I paid them back.",
             "I spent money. How do I add it?" to "Tap + on Home or Money (or pull Ruvo's pet down) → type the amount → pick a category → Save. Received money works the same way with Received. Or tap Say it and speak, like “chai 50” or “मम्मी ने 2000 भेजे”, check what Ruvo filled in, then Confirm.",
-            "What happens when I speak a spend?" to "Your phone's own voice typing turns what you say into words. That service comes with your phone (often Google's) and may use the internet. Ruvo reads only the words, fills in the form, and saves nothing until you confirm. English, Hindi and a mix of both work; under Say it, pick which one it listens in.",
+            "What happens when I speak a spend?" to "Your phone's own voice typing turns what you say into words. That service comes with your phone (often Google's) and may use the internet. Ruvo reads only the words, fills in the form, and saves nothing until you confirm. Speak in English, Hindi or a mix of both: there is no language to pick, it listens for both.",
             "Why does Ruvo not count my goal money?" to "Money in a goal is protected for its purpose. Leaving it out of Fuel means a goal can never quietly shrink without you deciding.",
             "Does Ruvo read my messages?" to "Only if you switch on Read payment SMS. Then it reads payment messages from the banks and card companies on its list, on this phone only, and never uploads them. Settings → Tracking → What Ruvo reads has the details.",
             "Can Ruvo move or hold my money?" to "No. Ruvo never holds, moves or invests money. It explains your own numbers.",

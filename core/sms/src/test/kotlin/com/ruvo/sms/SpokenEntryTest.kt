@@ -190,6 +190,24 @@ class SpokenEntryTest {
         assertTrue(e.shared); assertEquals(listOf("Riya", "Kabir"), e.sharedWith); assertEquals("Food", e.category)
     }
 
+    // ---------- heard in Hindi mode: English words written in Devanagari ----------
+
+    @Test fun devanagariEnglishSpend() {
+        val e = p("मैंने लंच पर 250 स्पेंट किए")
+        assertEquals(25000L, e.amount); assertEquals(false, e.incoming); assertEquals("Food", e.category)
+    }
+
+    @Test fun devanagariEnglishSplit() {
+        val e = p("डिनर 900 स्प्लिट विद रिया एंड कबीर")
+        assertEquals(90000L, e.amount); assertTrue(e.shared); assertEquals(listOf("रिया", "कबीर"), e.sharedWith)
+    }
+
+    @Test fun devanagariEnglishReceived() {
+        val e = p("पापा ने 1500 सेंट किए")
+        assertEquals(150000L, e.amount); assertEquals(true, e.incoming); assertTrue(e.topUp)
+        assertEquals(true, p("सैलरी 12000 रिसीव्ड").incoming)
+    }
+
     // ---------- nothing to read ----------
 
     @Test fun noAmount() {

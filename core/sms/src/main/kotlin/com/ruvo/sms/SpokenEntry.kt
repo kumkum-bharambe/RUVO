@@ -207,8 +207,21 @@ object SpokenEntryParser {
         return Regex("[\\p{L}\\p{M}\\p{Nd}.₹]+").findAll(s)
             .map { it.value.trim('.') }
             .filter { it.isNotEmpty() }
-            .map { Tok(it, norm(it)) }
+            .map { norm(it).let { n -> Tok(it, LOAN[n] ?: n) } }
             .toList()
+    }
+
+    /**
+     * English words the phone writes in Devanagari when it hears Hindi ("स्पेंट", "विद"), read as the English word.
+     * Food, places and apps already have their Devanagari spellings in the category lists below.
+     */
+    private val LOAN: Map<String, String> by lazy {
+        mapOf(
+            "स्पेंट" to "spent", "स्पेन्ट" to "spent", "पेड" to "paid", "बॉट" to "bought", "ऑर्डर" to "ordered", "रिसीव्ड" to "received",
+            "रिसीव" to "received", "क्रेडिट" to "credited", "सेंट" to "sent", "सेन्ट" to "sent", "गॉट" to "got", "विद" to "with",
+            "फ्रॉम" to "from", "एंड" to "and", "ऑन" to "on", "फॉर" to "for", "स्प्लिट" to "split", "शेयर" to "share", "शेयर्ड" to "shared",
+            "रुपीस" to "rupees", "रुपीज" to "rupees", "मॉम" to "mom", "डैड" to "dad", "वन" to "one", "ऑफ" to "off", "टाइम" to "time",
+        ).mapKeys { norm(it.key) }
     }
 
     /** Lower case, and Devanagari spelled one way: no nukta (ज़ = ज), and ँ written as ं. */
