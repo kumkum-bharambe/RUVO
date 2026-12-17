@@ -446,6 +446,7 @@ class RuvoRepository(
     }
 
     suspend fun setChatLanguage(tag: String) = settingsStore.update { it.copy(chatLanguage = tag) }
+    suspend fun setVoiceLanguage(tag: String) = settingsStore.update { it.copy(voiceLanguage = tag) }
 
     // --- Guide and reviews ---
 

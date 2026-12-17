@@ -62,6 +62,8 @@ data class UserSettings(
     val monthEdits: Set<String> = emptySet(),
     /** Chat language for dictation and spoken replies, as a BCP-47 tag such as "en-IN" or "hi-IN". */
     val chatLanguage: String = "en-IN",
+    /** Language Quick add listens in when you speak a spend: "en-IN" or "hi-IN". Mixed speech works in both. */
+    val voiceLanguage: String = "en-IN",
     /** The on-phone account: who signed up, their mobile number, and a salted hash of their PIN (never the PIN). */
     val accountName: String = "",
     val accountPhone: String = "",
@@ -139,6 +141,7 @@ class SettingsStore(private val context: Context) {
         val nGoals = booleanPreferencesKey("notify_goals")
         val edits = stringSetPreferencesKey("month_edits")
         val lang = stringPreferencesKey("chat_language")
+        val voiceLang = stringPreferencesKey("voice_language")
         val accName = stringPreferencesKey("account_name")
         val accPhone = stringPreferencesKey("account_phone")
         val pin = stringPreferencesKey("pin_hash")
@@ -193,6 +196,7 @@ class SettingsStore(private val context: Context) {
             p[K.nGoals] = s.notifyGoals
             p[K.edits] = s.monthEdits
             p[K.lang] = s.chatLanguage
+            p[K.voiceLang] = s.voiceLanguage
             p[K.accName] = s.accountName
             p[K.accPhone] = s.accountPhone
             p[K.pin] = s.pinHash
@@ -242,6 +246,7 @@ class SettingsStore(private val context: Context) {
         notifyGoals = p[K.nGoals] ?: true,
         monthEdits = p[K.edits] ?: emptySet(),
         chatLanguage = p[K.lang] ?: "en-IN",
+        voiceLanguage = p[K.voiceLang] ?: "en-IN",
         accountName = p[K.accName] ?: "",
         accountPhone = p[K.accPhone] ?: "",
         pinHash = p[K.pin] ?: "",

@@ -64,11 +64,8 @@ private data class Bubble(
     val english: String = text,
 )
 
-/** Languages for dictation and, with live answers, for replies. Shown in their own script. */
-private val LANGUAGES = listOf(
-    "en-IN" to ("English" to "English"), "hi-IN" to ("हिन्दी" to "Hindi"), "mr-IN" to ("मराठी" to "Marathi"),
-    "ta-IN" to ("தமிழ்" to "Tamil"), "te-IN" to ("తెలుగు" to "Telugu"), "bn-IN" to ("বাংলা" to "Bengali"), "gu-IN" to ("ગુજરાતી" to "Gujarati"),
-)
+/** Languages for dictation and replies: English and Hindi only, each shown in its own script. */
+private val LANGUAGES = listOf("en-IN" to ("English" to "English"), "hi-IN" to ("हिन्दी" to "Hindi"))
 
 /** Talking to Ruvo. Scripted answers by default; live answers when a key is set; spoken replies optional. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -90,7 +87,8 @@ fun ChatSheet(onDismiss: () -> Unit, firstQuestion: String? = null) {
     var speechTrouble by remember { mutableStateOf(false) }
     // What the on-phone translator is doing, shown under the language pill.
     var langStatus by remember { mutableStateOf<String?>(null) }
-    val lang = state.settings.chatLanguage
+    // A language saved before the list was cut to English and Hindi falls back to English.
+    val lang = state.settings.chatLanguage.takeIf { t -> LANGUAGES.any { it.first == t } } ?: "en-IN"
     val langName = LANGUAGES.firstOrNull { it.first == lang }?.second ?: ("English" to "English")
     // Live answers are written in the chosen language; offline answers are translated on the phone.
     val translateOnPhone = !lang.startsWith("en") && OnDeviceTranslate.supports(lang)
@@ -107,7 +105,7 @@ fun ChatSheet(onDismiss: () -> Unit, firstQuestion: String? = null) {
         input = ""
         thinking = true
         scope.launch {
-            // A question in Hindi, Tamil and so on is read in English first, so the offline answers can match it.
+            // A question in Hindi is read in English first, so the offline answers can match it.
             val english = if (translateOnPhone) OnDeviceTranslate.toEnglish(q, lang) ?: q else q
             val scripted = RuvoGuide.answer(english, ctx)
             val asked = if (lang.startsWith("en")) q else "$q\n\n(Reply in ${langName.second}, simply and warmly.)"

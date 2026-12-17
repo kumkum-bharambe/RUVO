@@ -7,18 +7,16 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /**
- * Ruvo's offline answers are written in English. For the other chat languages they are translated on the phone
- * with ML Kit: each language is downloaded once (about 30 MB), then works without internet. The text being
+ * Ruvo's offline answers are written in English. In Hindi they are translated on the phone
+ * with ML Kit: Hindi is downloaded once (about 30 MB), then works without internet. The text being
  * translated never leaves the phone. Any failure returns null so the chat falls back to English.
  */
 object OnDeviceTranslate {
-    private val codes = mapOf(
-        "hi-IN" to TranslateLanguage.HINDI, "mr-IN" to TranslateLanguage.MARATHI, "ta-IN" to TranslateLanguage.TAMIL,
-        "te-IN" to TranslateLanguage.TELUGU, "bn-IN" to TranslateLanguage.BENGALI, "gu-IN" to TranslateLanguage.GUJARATI,
-    )
+    private val codes = mapOf("hi-IN" to TranslateLanguage.HINDI)
     private val translators = mutableMapOf<String, Translator>()
 
     fun supports(tag: String) = tag in codes
@@ -41,13 +39,21 @@ object OnDeviceTranslate {
         addOnCanceledListener { cont.resume(false) }
     }
 
-    /** Makes sure the language is on the phone, downloading it once if needed. True when ready. */
+    /**
+     * Makes sure the language is on the phone, downloading it once if needed. True when ready.
+     * With no internet the download can wait forever, so it gives up after [DOWNLOAD_LIMIT_MS] and the chat
+     * stays in English with a message instead of "Getting Hindi ready" that never ends.
+     */
     suspend fun prepare(tag: String): Boolean {
         val code = codes[tag] ?: return false
         val conditions = DownloadConditions.Builder().build()
-        return translator(TranslateLanguage.ENGLISH, code).downloadModelIfNeeded(conditions).succeeded() &&
-            translator(code, TranslateLanguage.ENGLISH).downloadModelIfNeeded(conditions).succeeded()
+        return withTimeoutOrNull(DOWNLOAD_LIMIT_MS) {
+            translator(TranslateLanguage.ENGLISH, code).downloadModelIfNeeded(conditions).succeeded() &&
+                translator(code, TranslateLanguage.ENGLISH).downloadModelIfNeeded(conditions).succeeded()
+        } ?: false
     }
+
+    private const val DOWNLOAD_LIMIT_MS = 90_000L
 
     /** English text into [tag]'s language, or null if that isn't possible right now. */
     suspend fun fromEnglish(text: String, tag: String): String? {

@@ -1,6 +1,9 @@
 package com.ruvo.app
 
 import android.Manifest
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -27,6 +30,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,6 +41,10 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.ruvo.data.AppState
 import com.ruvo.data.RuvoGraph
@@ -53,6 +61,7 @@ import com.ruvo.design.Ruvo
 import com.ruvo.design.RuvoCard
 import com.ruvo.design.RuvoColors
 import com.ruvo.design.RuvoField
+import com.ruvo.design.RuvoIcons
 import com.ruvo.design.RuvoSheet
 import com.ruvo.design.SectionTitle
 import com.ruvo.design.Space
@@ -63,11 +72,14 @@ import com.ruvo.engine.BeforeYouBuy
 import com.ruvo.engine.Bucket
 import com.ruvo.engine.Direction
 import com.ruvo.engine.IndianFormat
+import com.ruvo.sms.SpokenEntry
+import com.ruvo.sms.SpokenEntryParser
 import kotlinx.coroutines.launch
 
 /**
  * Quick-add in three taps: amount, category, done. Pulled down from the Orb, or opened from the widget,
  * the Quick Settings tile or the app shortcut. Shows the cost in days as you type.
+ * Or say it: "chai 50", "मम्मी ने 2000 भेजे". Ruvo fills the form from the words and you confirm.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -89,6 +101,60 @@ fun QuickAddSheet(onDismiss: () -> Unit) {
     var newCategory by remember { mutableStateOf("") }
     val paise = parseRupees(amount) ?: 0
     val quick = listOf("Food", "Transport", "Groceries", "Shopping", "Entertainment", "Education", "Bills", "Other")
+    val categories = quick + state.settings.customCategories.sorted()
+    val context = LocalContext.current
+    // Say it: what was heard, read into the form. Nothing is saved until Confirm or Save.
+    var heard by remember { mutableStateOf<SpokenEntry?>(null) }
+    var heardTyped by remember { mutableStateOf(false) }
+    var hindi by remember { mutableStateOf(state.settings.voiceLanguage == "hi-IN") }
+    var typing by remember { mutableStateOf(false) }
+    var typed by remember { mutableStateOf("") }
+    var voiceRun by remember { mutableStateOf(0) }
+    var splitStart by remember { mutableStateOf<List<Pair<String, Long>>>(emptyList()) }
+    val canListen = remember { SpeechRecognizer.isRecognitionAvailable(context) }
+
+    fun fill(e: SpokenEntry, fromTyping: Boolean) {
+        heard = e; heardTyped = fromTyping
+        e.amount?.let { amount = SpokenEntryParser.rupeesText(it) }
+        e.incoming?.let { moneyIn = it }
+        what = e.what
+        topUp = e.topUp
+        oneOff = e.oneOff
+        bucket = if (e.fixed) Bucket.FIXED else Bucket.FUEL
+        e.category?.let { splitCategory = it }
+        making = false
+        sharing = e.shared && e.amount != null
+        // Friends named out loud start the split editor, split equally; the editor works out the exact shares.
+        val total = e.amount ?: 0L
+        splitStart = if (sharing && e.sharedWith.isNotEmpty()) e.sharedWith.map { it to total / (e.sharedWith.size + 1) } else emptyList()
+        owed = splitStart
+        voiceRun++
+        Haptics.tick(view)
+    }
+    val listen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        // The speech service offers a few guesses; the first one with an amount wins.
+        val guesses = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS).orEmpty().filter { it.isNotBlank() }
+        if (guesses.isNotEmpty()) {
+            val read = guesses.map { SpokenEntryParser.parse(it, categories) }
+            fill(read.firstOrNull { it.amount != null } ?: read.first(), fromTyping = false)
+        }
+    }
+    fun startListening() {
+        if (!canListen) { typing = true; return }
+        runCatching {
+            listen.launch(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (hindi) "hi-IN" else "en-IN")
+                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                    .putExtra(RecognizerIntent.EXTRA_PROMPT, if (hindi) "बोलिए, जैसे “चाय पर 50 रुपये”" else "Say it, like “Spent 250 on lunch”"),
+            )
+        }.onFailure { typing = true }
+    }
+    fun listenIn(h: Boolean) {
+        hindi = h
+        RuvoGraph.appScope.launch { RuvoGraph.repository.setVoiceLanguage(if (h) "hi-IN" else "en-IN") }
+    }
 
     fun save(category: String) {
         if (paise <= 0) return
@@ -121,7 +187,86 @@ fun QuickAddSheet(onDismiss: () -> Unit) {
         onDismiss()
     }
 
+    val splitting = sharing && paise > 0
+    val friends = owed.filter { it.second > 0 }
+    val saveLabel = when {
+        paise <= 0 -> "Type the amount to save"
+        moneyIn && topUp -> "Save · ${IndianFormat.rupees(paise)} top-up"
+        moneyIn -> "Save · ${IndianFormat.rupees(paise)} received"
+        splitting && friends.isEmpty() -> "Add a friend's name to save"
+        splitting -> "Save split · your part ${IndianFormat.rupees(paise - friends.sumOf { it.second })}"
+        else -> "Save · ${IndianFormat.rupees(paise)} in $splitCategory"
+    }
+    val canSave = paise > 0 && (moneyIn || !splitting || friends.isNotEmpty())
+    fun saveNow() = save(if (moneyIn) "Income" else splitCategory)
+
     RuvoSheet(if (moneyIn) "Money in" else "Add a spend", onDismiss, eyebrow = "Quick add") {
+        // Say it: one tap, speak in English, Hindi or both mixed. The phone's voice typing turns it into words.
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.glass).border(1.dp, c.hairline, RoundedCornerShape(24.dp))
+                .clickable(role = Role.Button, onClickLabel = if (canListen) "Speak a spend" else "Type a spend") { startListening() }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(48.dp).clip(CircleShape).background(c.brandBrush), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.Icon(RuvoIcons.Mic, null, Modifier.size(22.dp), tint = c.onBrand)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (canListen) "Say it" else "Type it the way you'd say it", style = Ruvo.type.bodyStrong, color = c.ink)
+                Text(
+                    if (hindi) "“चाय पर 50 रुपये” · “मम्मी ने 2000 भेजे”" else "“Spent 250 on lunch” · “Mom sent 2000”",
+                    style = Ruvo.type.caption, color = c.inkSoft,
+                )
+            }
+        }
+        Spacer(Modifier.height(Space.xs))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+            // Which language it listens in. Hinglish works in both.
+            Chip("English", !hindi, { listenIn(false) })
+            Chip("हिन्दी", hindi, { listenIn(true) })
+            Spacer(Modifier.weight(1f))
+            Chip(if (typing) "Close" else "Type it", typing, { typing = !typing })
+        }
+        if (typing) {
+            Spacer(Modifier.height(Space.xs))
+            RuvoField(typed, { typed = it }, if (hindi) "लिखिए, जैसे “चाय 50”" else "Type it, like “chai 50”")
+            Spacer(Modifier.height(Space.xs))
+            GhostButton("Fill it in", { if (typed.isNotBlank()) { fill(SpokenEntryParser.parse(typed, categories), fromTyping = true); typing = false } }, Modifier.fillMaxWidth())
+        }
+        heard?.let { e ->
+            Spacer(Modifier.height(Space.sm))
+            RuvoCard(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
+                Eyebrow(if (heardTyped) "You typed" else "You said")
+                Text("“${e.heard}”", style = Ruvo.type.body, color = c.inkSoft)
+                Spacer(Modifier.height(Space.xs))
+                if (e.amount == null) {
+                    Text(
+                        "I didn't catch an amount. Try again with the number in it, like “chai 50”, or type the amount below.",
+                        style = Ruvo.type.bodyStrong, color = c.ink,
+                    )
+                } else {
+                    // Read from the form, so it stays right if anything below is changed.
+                    Text(
+                        if (moneyIn) (if (what.isNotBlank()) "${IndianFormat.rupees(paise)} from ${what.trim()}" else "${IndianFormat.rupees(paise)} received")
+                        else "${IndianFormat.rupees(paise)} · ${what.trim().ifBlank { splitCategory }}",
+                        style = Ruvo.type.title, color = c.ink,
+                    )
+                    Text(
+                        if (moneyIn) (if (topUp) "Top-up from home · your next money date stays the same" else "Money in")
+                        else listOfNotNull(splitCategory, bucketName(bucket), "One-off".takeIf { oneOff }, "Shared".takeIf { sharing }).joinToString(" · "),
+                        style = Ruvo.type.caption, color = c.inkSoft,
+                    )
+                    Spacer(Modifier.height(Space.sm))
+                    PrimaryButton(saveLabel.replaceFirst("Save", "Confirm"), { saveNow() }, Modifier.fillMaxWidth(), enabled = canSave)
+                }
+                Spacer(Modifier.height(Space.xs))
+                GhostButton(if (heardTyped || !canListen) "Type it again" else "Say it again", { if (heardTyped || !canListen) typing = true else startListening() }, Modifier.fillMaxWidth(), icon = if (heardTyped || !canListen) null else RuvoIcons.Mic)
+                Spacer(Modifier.height(Space.xs))
+                Text("Everything is filled in below. Change anything before you save.", style = Ruvo.type.caption, color = c.inkFaint)
+            }
+        }
+        Spacer(Modifier.height(Space.md))
         Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
             Chip("Spent", !moneyIn, { moneyIn = false })
             Chip("Received", moneyIn, { moneyIn = true }, accent = c.fuel)
@@ -141,14 +286,7 @@ fun QuickAddSheet(onDismiss: () -> Unit) {
         if (moneyIn) {
             SwitchLine("Top-up from home", "Extra money between paydays. Your next money date stays the same.", topUp) { topUp = it }
             Spacer(Modifier.height(Space.md))
-            PrimaryButton(
-                when {
-                    paise <= 0 -> "Type the amount to save"
-                    topUp -> "Save · ${IndianFormat.rupees(paise)} top-up"
-                    else -> "Save · ${IndianFormat.rupees(paise)} received"
-                },
-                { save("Income") }, Modifier.fillMaxWidth(), enabled = paise > 0,
-            )
+            PrimaryButton(saveLabel, { saveNow() }, Modifier.fillMaxWidth(), enabled = canSave)
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
                 // A payment is planned (Fixed) or everyday (Fuel); money for goals moves by pouring, not by paying.
@@ -159,10 +297,10 @@ fun QuickAddSheet(onDismiss: () -> Unit) {
                 Text("Shared with friends?", Modifier.weight(1f), style = Ruvo.type.bodyStrong, color = c.ink)
                 androidx.compose.material3.Switch(sharing, { sharing = it }, enabled = paise > 0)
             }
-            val splitting = sharing && paise > 0
             if (splitting) {
                 Spacer(Modifier.height(Space.xs))
-                com.ruvo.design.SplitEditor(paise, emptyList()) { owed = it }
+                // Keyed to Say it, so friends named out loud start a fresh editor.
+                key(voiceRun) { com.ruvo.design.SplitEditor(paise, splitStart) { owed = it } }
             }
             Spacer(Modifier.height(Space.xs))
             SwitchLine("One-off?", "Big and rare, like a trip or a deposit. Left out of your usual day.", oneOff) { oneOff = it }
@@ -192,18 +330,8 @@ fun QuickAddSheet(onDismiss: () -> Unit) {
                 )
             }
             if (!making) {
-                val friends = owed.filter { it.second > 0 }
                 Spacer(Modifier.height(Space.md))
-                PrimaryButton(
-                    when {
-                        paise <= 0 -> "Type the amount to save"
-                        splitting && friends.isEmpty() -> "Add a friend's name to save"
-                        splitting -> "Save split · your part ${IndianFormat.rupees(paise - friends.sumOf { it.second })}"
-                        else -> "Save · ${IndianFormat.rupees(paise)} in $splitCategory"
-                    },
-                    { save(splitCategory) },
-                    Modifier.fillMaxWidth(), enabled = paise > 0 && (!splitting || friends.isNotEmpty()),
-                )
+                PrimaryButton(saveLabel, { saveNow() }, Modifier.fillMaxWidth(), enabled = canSave)
             }
         }
     }
@@ -352,7 +480,8 @@ fun SettingsSheet(state: AppState, onDismiss: () -> Unit, onPersonas: () -> Unit
             "How do I change my balance?" to "Money → tap the You have card → type what you have in bank and cash → Save. Runway, Fuel, the buckets, the daily amount and the widget all update straight away.",
             "How do I split a bill?" to "Tap + → type the amount → switch on Shared with friends → add each friend → pick a category → Save split. Their part shows in Money → Owed → Owed to you, and They paid settles it.",
             "A friend paid for me. How do I track it?" to "Money → Owed → You owe → A friend paid for me → who, how much, what for → Save. Ruvo keeps that money aside in Fixed until you tap I paid them back.",
-            "I spent money. How do I add it?" to "Tap + on Home or Money (or pull Ruvo's pet down) → type the amount → pick a category → Save. Received money works the same way with Received.",
+            "I spent money. How do I add it?" to "Tap + on Home or Money (or pull Ruvo's pet down) → type the amount → pick a category → Save. Received money works the same way with Received. Or tap Say it and speak, like “chai 50” or “मम्मी ने 2000 भेजे”, check what Ruvo filled in, then Confirm.",
+            "What happens when I speak a spend?" to "Your phone's own voice typing turns what you say into words. That service comes with your phone (often Google's) and may use the internet. Ruvo reads only the words, fills in the form, and saves nothing until you confirm. English, Hindi and a mix of both work; under Say it, pick which one it listens in.",
             "Why does Ruvo not count my goal money?" to "Money in a goal is protected for its purpose. Leaving it out of Fuel means a goal can never quietly shrink without you deciding.",
             "Does Ruvo read my messages?" to "Only if you switch on Read payment SMS. Then it reads payment messages from the banks and card companies on its list, on this phone only, and never uploads them. Settings → Tracking → What Ruvo reads has the details.",
             "Can Ruvo move or hold my money?" to "No. Ruvo never holds, moves or invests money. It explains your own numbers.",
